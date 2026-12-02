@@ -98,7 +98,7 @@ as the single orchestration binding.
 |---|---|
 | `schemaVersion`, `binding_id` | provider (random) |
 | `executable` {path, sha256} | settings, after the §5 check passes |
-| `seat_home` | a distinct path that is absent at pin: `<instance home>/.aweb-seat` (proposal; canonical absolute). The instance home already holds provider state, so it can't be the absent home B9 requires. Freshness is checked by the native interface (**G2**). Until G2 is agreed, this path choice is a gap shared with B9's selector. |
+| `seat_home` | An explicit **new** standing home, accepted by the native `standinghome.Resolve` and absent at pin. It is fixed in the binding and never re-derived. Its exact canonical path and placement are a **proposal awaiting review** (for example `<instance home>/.aweb-seat`). It must be neither the instance home itself (which holds kernel and provider entries) nor the frozen `aw` identity directory `<instance home>/.aw` (`localIdentityHome`, bin:1116). Provider state stays at `<instance home>/.oats-aweb` (bin:1935–1943). Freshness and selection are checked by the native interface (**G2**). |
 | `team_id`, `soul` | the spawn |
 | `issuer` {home, did_aw, registry} | `home` from settings, made canonical. `did_aw` and `registry` come from a **public verified binding output** of the pinned client for that home (B10-draft §3: `who` gives `id`; the registry pin is **gap G2**). |
 | `person` | settings; checked against the issuer's chain at preflight |
@@ -161,7 +161,7 @@ the operator's job (servers' provenance). There is never an `aw` substitute.
 | 7 | O4 admission (**G7**) | O4 | `awaiting-admission` until the receipt is read back |
 | 8 | Check before activation: team cert names pinned team and seat key; owner receipt present (**G7**) | none | `active` |
 
-- Steps 1 and 2 refuse with nothing done.
+- Steps 1 and 2 refuse before any native identity or admission effect. Step 1 has already written the provider's own binding record durably. A refusal at step 2 leaves that record with no native effect behind it.
 - From step 3 on, a failure after an effect leaves the seat `partial`, at its
   last confirmed phase.
 - An `in_progress` marker with no recorded result means the effect may or may
@@ -205,8 +205,9 @@ the operator's job (servers' provenance). There is never an `aw` substitute.
 
 ## 8. Gaps the provider stops at
 
-These are aweb's, numbered as in B10-draft §7. The provider calls them and
-doesn't build them.
+G1–G7 are aweb's, numbered as in B10-draft §7. The provider calls them and
+doesn't build them. G8 is a joint review of the provider, the kernel and the
+spec, not aweb's alone.
 
 | Gap | What it is |
 |---|---|
@@ -217,7 +218,7 @@ doesn't build them.
 | G5 | The person's team membership: owner and typed evidence |
 | G6 | The team/soul offering: owner (aweb or OATS policy) |
 | G7 | O4 admission, its receipt and resume |
-| G8 | Agreement that §2's mapping for today's provider is acceptable; Appendix D stands for the joined file, with no spec change |
+| G8 | The provider's settings schema and seat-home placement, and §2's mapping for today's provider. These are reviewed jointly by the provider, kernel and spec owners. Appendix D stands for the joined file, with no spec change. |
 
 ## 9. Review
 
