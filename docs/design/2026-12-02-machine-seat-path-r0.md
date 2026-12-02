@@ -1,0 +1,180 @@
+# Machine seat path: provider spec r0
+
+Status: DRAFT r0, design only. It covers only the parts the provider owns.
+It starts no seat, changes no code, adds no setting the provider accepts
+today, and selects no aweb command. Every argv, schema, setting and code here
+is a **proposal**.
+
+The full r1 waits for two things: aweb's fixed seat-binding inputs (B9) and a
+decision on how team admission (O4) works.
+
+Sources:
+- aweb design `docs/design/oats-machine-identity.md` @ `365c950b` (§4, §6, §7);
+- aweb draft `docs/design/b10-seat-binding.md` @ `d4156a78` (§1–§7, cited as
+  "B10-draft");
+- this repository at `0e1b1bb`.
+
+## 1. Scope
+
+**In scope:** the provider's part of starting a seat on a machine that a
+person has added (machine identity §4 and §6):
+- how the path is selected;
+- the one binding record;
+- the executable check;
+- the order of checks and effects;
+- the phases, refusals and resume rules;
+- naming where each aweb input is still missing.
+
+**Out of scope:**
+- adding a machine (machine identity §3), which is a separate act the person
+  attends, never part of a spawn;
+- declared-host and team-owned machines (phase 2), which this path doesn't
+  cover and doesn't approximate;
+- O4 admission itself;
+- every aweb-side check;
+- any change to the existing `aw` paths (`local`, `global`, `--join-from`
+  roots), which stay as they are.
+
+## 2. Selection (proposal)
+
+The path is selected per seat through the existing provider settings
+transport: `settings.oats.aweb` in `oats-local.yaml`, a soul's provider
+payload, or `--provider oats.aweb`. The kernel merges these and records their
+origins. The existing `identity` setting (today `local` or `global`,
+`bin/oats-aweb.mjs` 699–721) gains a third mode:
+
+```yaml
+identity:
+  mode: machine
+  home: /abs/path/to/machine/home      # the machine identity's aweb home
+  person: did:aw:...                    # the person the machine answers to
+  aweb:
+    path: /abs/path/to/aweb             # the native client to run
+    sha256: <64 hex>                    # its expected bytes
+```
+
+- There is no new top-level key, no kernel schema change, and no new parser.
+  The root `oats-local.yaml` schema stays closed.
+- `team` and `soul` come from the spawn itself: the kernel's default team for
+  the soul, and the soul being spawned.
+- This mapping is a **proposal**, and it diverges from Appendix D, which puts
+  `organization` and `person` at the top level. Only the spec and
+  identity-path owners can approve it.
+- The team's namespace is **not** taken as the person's organisation or
+  controller authority. The provider infers no authority from it.
+- These values point at things; they grant nothing. The provider never reads
+  files inside `home` (§4).
+- `mode: machine` never falls back to `local`, `global` or `--join-from`. A
+  missing or invalid value refuses before any effect.
+
+## 3. The binding record
+
+Each seat has exactly one record, written before its first effect and never
+re-pointed. It is the #240 write-ahead pattern: a file in the provider's
+state directory in the seat's instance home, beside `pending-mint.json`.
+B10-draft §1 names this record as the single orchestration binding.
+
+| Field | Source when pinned |
+|---|---|
+| `schemaVersion`, `binding_id` | provider (random) |
+| `executable` {path, sha256} | settings, after the §5 check passes |
+| `seat_home` | the seat's identity home, the instance home as in `local` mode (canonical absolute path) |
+| `team_id`, `soul` | the spawn |
+| `issuer` {home, did_aw, registry} | `home` from settings, made canonical. `did_aw` and `registry` come from a **public verified binding output** of the pinned client for that home (B10-draft §3: `who` gives `id`; the registry pin is **gap G2**). |
+| `person` | settings; checked against the issuer's chain at preflight |
+| `phase` and each confirmed result | §6 |
+
+- **A retry reads the record, never the settings.** Changing the
+  deployment's settings can't redirect a started seat: a mismatch between
+  the record and the current settings refuses, and the seat stays partial
+  for an operator.
+- The record holds only what the provider chose and public JSON the pinned
+  client returned. aweb never parses it. aweb's native recovery records stay
+  with their owners (B10-draft §1).
+
+## 4. Boundaries
+
+- The provider runs the pinned client with `--identity-home`. It never opens,
+  lists or parses files inside an aweb home: the seat's or the machine's.
+- Freshness of the seat home, issuer key and pin proofs, and the seat-key
+  check are aweb interfaces the provider **calls**. It doesn't reimplement
+  them (§7).
+
+## 5. Executable check
+
+Before **each** call to the client within a start, the provider:
+- resolves `executable.path`, refusing a symlink component;
+- hashes its bytes;
+- refuses on a mismatch with `E_MACHINE_EXECUTABLE` (draft code).
+
+`aweb version --json` is supporting evidence only. Installing the client is
+the operator's job (servers' provenance). There is never an `aw` substitute.
+
+## 6. Order and phases
+
+| # | Step | Effect | Phase after success |
+|---|---|---|---|
+| 1 | Validate settings; pin the record (§3) | provider file only | `pinned` |
+| 2 | Preflight: executable (§5); issuer is the pinned machine; its chain is valid `nearest_human` naming `person`; seat home fresh; issuer key and pin proof (**G1**); person's team membership (**G5**); team offers soul (**G6**) | none | `preflighted` |
+| 3 | Seat home and key (B10-draft §2.3) | aweb | `seat-key` (records `did_key`) |
+| 4 | Machine child link and invitation (B10-draft §2.4) | aweb | `invited` (records `invitation_id`) |
+| 5 | Request, approve, import (B10-draft §2.5) | aweb | `issued` (records `request_id`, response sha256, registration) |
+| 6 | Check before admission (B10-draft §4); seat key check (**G1**) | none | `admissible` |
+| 7 | O4 admission (**G7**) | O4 | `awaiting-admission` until the receipt is read back |
+| 8 | Check before activation: team cert names pinned team and seat key; owner receipt present (**G7**) | none | `active` |
+
+- Steps 1 and 2 refuse with nothing done.
+- From step 3 on, a failure after an effect leaves the seat `partial`, at its
+  last confirmed phase.
+
+## 7. Refusal and resume rules
+
+- **The lost invitation result.** If step 4 started and the record has no
+  `invitation_id`, the seat stays `partial: unknown`. It never fixes a second
+  invitation, and an operator reconciles it. Durable correlation is **gap
+  G3**. A caller-supplied attempt id is an unaccepted proposal to B9, and
+  this spec doesn't depend on it.
+- **Resuming every other phase:**
+  - reuse the recorded values (B10-draft §5);
+  - never switch executable, home, issuer or person;
+  - a native refusal that the home no longer matches leaves the seat partial
+    for an operator.
+- **O4.** Until a callable O4 with a typed receipt exists, the provider stops
+  at `awaiting-admission`. It continues only from a readback of the team
+  certificate and the owner's receipt, and never re-issues admission.
+- **The kernel's acmj.21 rule.** A recorded machine chain whose evidence is
+  missing refuses. It is never treated as a legacy or chainless seat
+  (machine identity §6).
+- **Draft provider codes:**
+  - `E_MACHINE_SETTINGS`;
+  - `E_MACHINE_EXECUTABLE`;
+  - `E_MACHINE_BINDING_CHANGED`;
+  - `E_MACHINE_ISSUER`;
+  - `E_MACHINE_PARTIAL`.
+
+  The provider branches on aweb's codes only once stable public codes exist
+  (**G4**).
+
+## 8. Gaps the provider stops at
+
+These are aweb's, numbered as in B10-draft §7. The provider calls them and
+doesn't build them.
+
+| Gap | What it is |
+|---|---|
+| G1 | The machine's key and pin proof before seat-key creation, and the seat-key check before admission |
+| G2 | Public interfaces: pre-create home freshness and selection, the issuer's registry pin as verified output, native state readback after a partial, and the typed binding input that consume receives |
+| G3 | The lost invitation result: durable correlation, or the fail-closed operator path |
+| G4 | Stable public refusal codes |
+| G5 | The person's team membership: owner and typed evidence |
+| G6 | The team/soul offering: owner (aweb or OATS policy) |
+| G7 | O4 admission, its receipt and resume |
+| G8 | Approval of the §2 settings mapping against Appendix D |
+
+## 9. Review
+
+- This r0: OATS review lane: oats-expert-juan (author), Pepe-side second
+  reader; copied to aweb's Install and coordinator.
+- The provider build follows only after r1 is accepted. It goes test-first,
+  against the real pinned client, and Athena reviews it at the exact SHA
+  (key/custody).
