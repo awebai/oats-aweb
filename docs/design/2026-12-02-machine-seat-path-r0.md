@@ -38,9 +38,7 @@ person has added (machine identity §4 and §6):
 ## 2. Selection (proposal)
 
 The path is selected per seat through the existing provider settings
-transport: `settings.oats.aweb` in `oats-local.yaml`, a soul's provider
-payload, or `--provider oats.aweb`. The kernel merges these and records their
-origins. The existing `identity` setting (today `local` or `global`,
+transport. The existing `identity` setting (today `local` or `global`,
 `bin/oats-aweb.mjs` 699–721) gains a third mode:
 
 ```yaml
@@ -53,13 +51,30 @@ identity:
     sha256: <64 hex>                    # its expected bytes
 ```
 
+- **Where it may come from:** only the host's own `oats-local.yaml`
+  (`settings.oats.aweb`) and the operator's `--provider oats.aweb` flag. The
+  provider reads the origins the kernel forwards (`OATS_SETTINGS_ORIGINS`).
+  An `identity.mode: machine`, or any `identity.home`, `identity.person` or
+  `identity.aweb` key, whose origin is a soul's payload, the workspace or
+  unrecorded is refused before any effect, with `E_MACHINE_SETTINGS_ORIGIN`.
+  A soul holds no machine path. A file in a repository never chooses the
+  binary, its hash, the machine's home or the person: those are the host's
+  statement (Appendix D: "A local file never widens anything. It says which
+  machine this is, and whose").
 - There is no new top-level key, no kernel schema change, and no new parser.
   The root `oats-local.yaml` schema stays closed.
 - `team` and `soul` come from the spawn itself: the kernel's default team for
   the soul, and the soul being spawned.
-- This mapping is a **proposal**, and it diverges from Appendix D, which puts
-  `organization` and `person` at the top level. Only the spec and
-  identity-path owners can approve it.
+- **Appendix D.** Appendix D describes the machine's file in the joined
+  framework (`aweb-local.yaml`). This section is the mapping for the current
+  provider and today's `oats-local.yaml`. Appendix D still stands for the
+  joined file, and this mapping proposes no change to the spec.
+- **Older providers.** A provider before the release that adds this mode
+  refuses `mode: machine` at spawn and never reads it as `local` or `global`.
+  At `0e1b1bb` that is bin:721, "identity.mode must be either "local" or
+  "global"". r1 names the version floor and makes the refusal tell the
+  operator to upgrade oats.aweb to that floor. A test pins both: the current
+  refusal, and the new provider accepting the mode only from allowed origins.
 - The team's namespace is **not** taken as the person's organisation or
   controller authority. The provider infers no authority from it.
 - These values point at things; they grant nothing. The provider never reads
@@ -102,10 +117,27 @@ B10-draft §1 names this record as the single orchestration binding.
 
 ## 5. Executable check
 
-Before **each** call to the client within a start, the provider:
-- resolves `executable.path`, refusing a symlink component;
-- hashes its bytes;
-- refuses on a mismatch with `E_MACHINE_EXECUTABLE` (draft code).
+Hashing a path and then running that same path leaves a gap: anything that
+can write the file or a directory above it can swap the bytes between the two
+steps. The provider closes it by ownership, not by copying the binary.
+
+- **When the record is pinned:**
+  - the provider makes `identity.aweb.path` canonical (`realpath`) and records
+    the canonical path in the binding;
+  - symlinks in the setting are allowed, so common install paths work. The
+    binding holds the target;
+  - the file and every directory from it up to `/` must be owned by root or
+    by a user other than the one the agents run as;
+  - none of them may be writable by the agents' user, group or others (the
+    sticky `/tmp` pattern doesn't qualify).
+  - Otherwise it refuses with `E_MACHINE_EXECUTABLE_WRITABLE`.
+- **Before each call to the client within a start,** the provider makes the
+  setting canonical again. It requires the result to equal the recorded
+  canonical path, repeats the ownership check, hashes the bytes, and runs that
+  canonical path. A mismatch refuses with `E_MACHINE_EXECUTABLE`.
+
+With an executable the agents can't write, the hash and the run see the same
+bytes.
 
 `aweb version --json` is supporting evidence only. Installing the client is
 the operator's job (servers' provenance). There is never an `aw` substitute.
@@ -147,7 +179,9 @@ the operator's job (servers' provenance). There is never an `aw` substitute.
   (machine identity §6).
 - **Draft provider codes:**
   - `E_MACHINE_SETTINGS`;
+  - `E_MACHINE_SETTINGS_ORIGIN`;
   - `E_MACHINE_EXECUTABLE`;
+  - `E_MACHINE_EXECUTABLE_WRITABLE`;
   - `E_MACHINE_BINDING_CHANGED`;
   - `E_MACHINE_ISSUER`;
   - `E_MACHINE_PARTIAL`.
@@ -169,12 +203,15 @@ doesn't build them.
 | G5 | The person's team membership: owner and typed evidence |
 | G6 | The team/soul offering: owner (aweb or OATS policy) |
 | G7 | O4 admission, its receipt and resume |
-| G8 | Approval of the §2 settings mapping against Appendix D |
+| G8 | Agreement that §2's mapping for today's provider is acceptable; Appendix D stands for the joined file, with no spec change |
 
 ## 9. Review
 
 - This r0: OATS review lane: oats-expert-juan (author), Pepe-side second
   reader; copied to aweb's Install and coordinator.
+- oats-aweb is under the freeze (oats-project/oats#2152). The design may
+  go on to r1. The build, and any provider release, wait for Pepe's direct
+  yes.
 - The provider build follows only after r1 is accepted. It goes test-first,
   against the real pinned client, and Athena reviews it at the exact SHA
   (key/custody).
