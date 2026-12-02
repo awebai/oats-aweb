@@ -86,23 +86,29 @@ identity:
 
 Each seat has exactly one record, written before its first effect and never
 re-pointed. It is the #240 write-ahead pattern: a file in the provider's
-state directory in the seat's instance home, beside `pending-mint.json`.
-B10-draft §1 names this record as the single orchestration binding.
+state directory in the seat's instance home. B10-draft §1 names this record
+as the single orchestration binding.
+
+- **The only retry authority in machine mode.** A machine-mode spawn never
+  writes `pending-mint.json`. Retire and resume read this record and nothing
+  else for a machine-mode seat. A home holding both files is refused as
+  ambiguous, and an operator resolves it.
 
 | Field | Source when pinned |
 |---|---|
 | `schemaVersion`, `binding_id` | provider (random) |
 | `executable` {path, sha256} | settings, after the §5 check passes |
-| `seat_home` | the seat's identity home, the instance home as in `local` mode (canonical absolute path) |
+| `seat_home` | a distinct path that is absent at pin: `<instance home>/.aweb-seat` (proposal; canonical absolute). The instance home already holds provider state, so it can't be the absent home B9 requires. Freshness is checked by the native interface (**G2**). Until G2 is agreed, this path choice is a gap shared with B9's selector. |
 | `team_id`, `soul` | the spawn |
 | `issuer` {home, did_aw, registry} | `home` from settings, made canonical. `did_aw` and `registry` come from a **public verified binding output** of the pinned client for that home (B10-draft §3: `who` gives `id`; the registry pin is **gap G2**). |
 | `person` | settings; checked against the issuer's chain at preflight |
-| `phase` and each confirmed result | §6 |
+| `phase`, `in_progress` and each confirmed result | §6. Before each effect call, the step's `in_progress` marker (for example `invite-started`) is written and synced. It is cleared only when the step's result is recorded. |
 
-- **A retry reads the record, never the settings.** Changing the
-  deployment's settings can't redirect a started seat: a mismatch between
-  the record and the current settings refuses, and the seat stays partial
-  for an operator.
+- **A retry reads the record, never the settings.** The record is the only
+  source of selected values and of where to resume. A retry consults the
+  current settings only to detect an explicit mismatch with the record. A
+  mismatch refuses (`E_MACHINE_BINDING_CHANGED`), and the seat stays partial
+  for an operator. It never reselects from them.
 - The record holds only what the provider chose and public JSON the pinned
   client returned. aweb never parses it. aweb's native recovery records stay
   with their owners (B10-draft §1).
@@ -158,6 +164,14 @@ the operator's job (servers' provenance). There is never an `aw` substitute.
 - Steps 1 and 2 refuse with nothing done.
 - From step 3 on, a failure after an effect leaves the seat `partial`, at its
   last confirmed phase.
+- An `in_progress` marker with no recorded result means the effect may or may
+  not have happened. The steps differ:
+  - step 3 resumes through `id create --local`'s own idempotent answer
+    (B10-draft §5);
+  - step 4 (`invite-started` without an `invitation_id`) is `partial:
+    unknown` (§7), with no automatic second invitation;
+  - step 5 resumes from the native exchange's own records.
+- A phase with no marker was never attempted.
 
 ## 7. Refusal and resume rules
 
